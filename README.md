@@ -69,3 +69,15 @@ TWELVE_DATA_API_KEY = "your_api_key_here"
 - A symbol may be closed, delayed, stale, or unavailable. Do not treat missing data as WAIT or as a trade signal; the app reports the feed problem.
 - OTCFeed is an independent data provider and is not affiliated with Quotex.
 - No signal accuracy percentage is claimed until paper results are collected and independently evaluated.
+
+
+## Automatic Forex paper-signal scheduler
+- Workflow: `.github/workflows/forex-scheduler.yml`
+- Generator: `scheduled_forex.py`
+- Signals are scheduled every 10 minutes at **:04, :14, :24, :34, :44, :54 IST**, targeting paper entries one minute later and a five-minute expiry.
+- Default pair: `GBP/USD`. Configure additional regular Forex pairs in GitHub → Settings → Secrets and variables → Actions → Variables → `FOREX_SYMBOLS`, comma-separated (for example `EUR/USD,GBP/USD,USD/JPY`). Keep the list small to stay within Twelve Data credits. Gold and OTC are deliberately excluded from this Forex scheduler.
+- Add `TWELVE_DATA_API_KEY` as a GitHub Actions secret. Optional Telegram delivery requires `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` secrets.
+- Each run publishes a GitHub Actions summary and a JSON artifact containing the signal, completed-candle time, planned entry time and planned expiry time.
+- The reference price is the last completed 5-minute candle close; it is **not** a guaranteed executable quote at the future entry time.
+- GitHub scheduled workflows can start late or be delayed, so the one-minute lead is best-effort, not an exact-time guarantee. If a run is late, skip the stale signal rather than entering late.
+- This scheduler generates signals and timing records only. It does not submit broker orders or claim actual binary-option expiry results. A true entry/expiry P&L ledger needs a reliable quote captured at entry and expiry and durable storage.
