@@ -264,7 +264,7 @@ with st.sidebar:
     selected_pairs = st.multiselect(
         "Select Forex pairs",
         DEFAULT_PAIRS,
-        default=["GBP/USD", "EUR/USD", "USD/JPY"],
+        default=DEFAULT_PAIRS,
     )
     st.caption("Each selected pair uses one Twelve Data request per scan.")
 
