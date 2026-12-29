@@ -40,6 +40,17 @@ SYMBOLS = [
 ]
 
 
+from zoneinfo import ZoneInfo
+
+from otc_feed import (
+    OTCFeedError,
+    fetch_otc_candles,
+    fetch_otc_symbols,
+)
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
 # ============================================================
 # PAGE STYLE
 # ============================================================
@@ -742,6 +753,165 @@ else:
     st.info(
         "No scan results available. Click SCAN MARKETS to begin."
     )
+
+
+# ============================================================
+# QUOTEX OTC SCANNER (READ-ONLY DATA, PAPER MODE)
+# ============================================================
+
+st.divider()
+st.subheader("Quotex OTC Scanner")
+st.caption(
+    "Independent Quotex-specific OTC data | 5-minute candles | "
+    "5-minute paper expiry | All displayed times in IST"
+)
+st.warning(
+    "OTC prices are platform-specific. This section reads market data only; "
+    "it does not log in to Quotex or place orders."
+)
+
+def get_otc_key():
+    try:
+        value = st.secrets.get("OTCFEED_API_KEY", "")
+        if value:
+            return str(value).strip()
+    except Exception:
+        pass
+    return os.getenv("OTCFEED_API_KEY", "").strip()
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def cached_quotex_symbols(api_key):
+    return fetch_otc_symbols(api_key=api_key)
+
+@st.cache_data(ttl=300, show_spinner=False)
+def cached_quotex_candles(symbol, api_key):
+    return fetch_otc_candles(symbol=symbol, api_key=api_key, limit=200)
+
+otc_key = get_otc_key()
+
+if not otc_key:
+    st.info(
+        "OTC scanner is awaiting your free OTCFeed API key. Add "
+        "OTCFEED_API_KEY to Streamlit Secrets or your backend environment. "
+        "Do not put the key in GitHub source code."
+    )
+else:
+    try:
+        otc_symbols = cached_quotex_symbols(otc_key)
+        live_otc_symbols = [
+            item for item in otc_symbols
+            if str(item.get("symbol", "")).endswith("_otc")
+            and item.get("broker") in (None, "quotex")
+            and item.get("status") not in ("CLOSED", "STALE", "UNAVAILABLE")
+        ]
+
+        if not live_otc_symbols:
+            st.warning(
+                "No currently live Quotex OTC symbols were returned by the provider."
+            )
+        else:
+            labels = {
+                item["symbol"]: (
+                    f"{item.get('name', item['symbol'])} "
+                    f"({item.get('status', 'UNKNOWN')})"
+                )
+                for item in live_otc_symbols
+            }
+            otc_symbol = st.selectbox(
+                "Select one OTC pair (free plan: maximum five different symbols per day)",
+                list(labels.keys()),
+                format_func=lambda value: labels[value],
+                key="quotex_otc_symbol",
+            )
+
+            if st.button("SCAN SELECTED OTC PAIR", type="primary"):
+                try:
+                    otc_df, otc_quota = cached_quotex_candles(otc_symbol, otc_key)
+                    otc_ind = calculate_indicators(otc_df.rename(
+                        columns={"datetime_ist": "datetime"}
+                    ))
+                    # The feed has already filtered out incomplete 5-minute candles.
+                    candle = otc_ind.iloc[-1]
+                    needed = [
+                        "EMA9", "EMA20", "EMA50", "RSI",
+                        "MACD", "MACD_SIGNAL", "ATR", "ADX"
+                    ]
+                    if candle[needed].isna().any():
+                        raise OTCFeedError("Not enough completed candles for indicators.")
+
+                    up = 0
+                    down = 0
+                    if candle["EMA9"] > candle["EMA20"] > candle["EMA50"]:
+                        up += 25
+                    if candle["EMA9"] < candle["EMA20"] < candle["EMA50"]:
+                        down += 25
+                    if candle["RSI"] > 55:
+                        up += 20
+                    if candle["RSI"] < 45:
+                        down += 20
+                    if candle["MACD"] > candle["MACD_SIGNAL"]:
+                        up += 15
+                    if candle["MACD"] < candle["MACD_SIGNAL"]:
+                        down += 15
+                    if candle["ADX"] > 20:
+                        if up > down:
+                            up += 15
+                        elif down > up:
+                            down += 15
+
+                    direction = "WAIT"
+                    score = max(up, down)
+                    if up >= 65 and up > down:
+                        direction = "BUY"
+                    elif down >= 65 and down > up:
+                        direction = "SELL"
+
+                    signal_time = candle["datetime_ist"].strftime(
+                        "%d-%m-%Y %I:%M:%S %p IST"
+                    )
+                    st.session_state["otc_last_scan"] = {
+                        "symbol": otc_symbol,
+                        "signal": direction,
+                        "score": int(score),
+                        "price": float(candle["close"]),
+                        "rsi": float(candle["RSI"]),
+                        "adx": float(candle["ADX"]),
+                        "time": signal_time,
+                        "quota": otc_quota,
+                    }
+                except OTCFeedError as exc:
+                    st.error(str(exc))
+
+            otc_result = st.session_state.get("otc_last_scan")
+            if otc_result and otc_result["symbol"] == otc_symbol:
+                st.markdown("### Latest completed-candle signal")
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Signal", otc_result["signal"])
+                m2.metric("Signal score", f"{otc_result['score']}/75")
+                m3.metric("Reference price", f"{otc_result['price']:.5f}")
+                st.write(
+                    f"**Candle time:** {otc_result['time']}  |  "
+                    f"**Preferred paper expiry:** 5 minutes"
+                )
+                st.write(
+                    f"**RSI:** {otc_result['rsi']:.2f}  |  "
+                    f"**ADX:** {otc_result['adx']:.2f}"
+                )
+                remaining = otc_result["quota"].get(
+                    "X-RateLimit-Remaining-Day", ""
+                )
+                if remaining:
+                    st.caption(
+                        f"OTCFeed daily requests remaining (provider header): {remaining}"
+                    )
+                st.caption(
+                    "This is a rule-based signal, not a verified probability or "
+                    "guaranteed win rate. Confirm the same symbol and quote on Quotex."
+                )
+    except OTCFeedError as exc:
+        st.error(f"OTCFeed: {exc}")
+    except Exception as exc:
+        st.error(f"Could not load Quotex OTC symbols: {exc}")
 
 
 # ============================================================
