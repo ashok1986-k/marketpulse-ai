@@ -20,7 +20,7 @@ UTC = timezone.utc
 API_URL = "https://api.twelvedata.com/time_series"
 INTERVAL = "5min"
 OUTPUT_SIZE = 150
-DEFAULT_SYMBOLS = ["GBP/USD"]
+DEFAULT_SYMBOLS = ["GBP/USD", "EUR/USD", "USD/JPY", "AUD/USD", "USD/CAD", "GBP/JPY", "EUR/JPY"]
 
 
 def configured_symbols() -> list[str]:
