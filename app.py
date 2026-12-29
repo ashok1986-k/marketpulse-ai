@@ -687,7 +687,7 @@ if st.button(
         st.session_state.scan_errors = errors
 
         st.session_state.last_scan_time = (
-            datetime.now().strftime("%d-%m-%Y %H:%M:%S")
+            datetime.now(IST).strftime("%d-%m-%Y %H:%M:%S IST")
         )
 
 
@@ -1040,22 +1040,16 @@ if not trades.empty:
 
     if not open_trades.empty:
 
-        st.dataframe(
-            open_trades[
-                [
-                    "id",
-                    "symbol",
-                    "direction",
-                    "entry",
-                    "stop_loss",
-                    "take_profit",
-                    "quantity",
-                    "created_at"
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True
-        )
+        open_display = open_trades[
+            [
+                "id", "symbol", "direction", "entry", "stop_loss",
+                "take_profit", "quantity", "created_at"
+            ]
+        ].copy()
+        open_display["created_at"] = pd.to_datetime(
+            open_display["created_at"], utc=True, errors="coerce"
+        ).dt.tz_convert("Asia/Kolkata").dt.strftime("%d-%m-%Y %I:%M:%S %p IST")
+        st.dataframe(open_display, use_container_width=True, hide_index=True)
 
         selected_trade_id = st.selectbox(
             "Select trade ID to close",
@@ -1109,22 +1103,16 @@ if not trades.empty:
 
     if not closed.empty:
 
-        st.dataframe(
-            closed[
-                [
-                    "id",
-                    "symbol",
-                    "direction",
-                    "entry",
-                    "exit_price",
-                    "quantity",
-                    "pnl",
-                    "closed_at"
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True
-        )
+        closed_display = closed[
+            [
+                "id", "symbol", "direction", "entry", "exit_price",
+                "quantity", "pnl", "closed_at"
+            ]
+        ].copy()
+        closed_display["closed_at"] = pd.to_datetime(
+            closed_display["closed_at"], utc=True, errors="coerce"
+        ).dt.tz_convert("Asia/Kolkata").dt.strftime("%d-%m-%Y %I:%M:%S %p IST")
+        st.dataframe(closed_display, use_container_width=True, hide_index=True)
 
     else:
 
