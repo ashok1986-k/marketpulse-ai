@@ -40,6 +40,17 @@ SYMBOLS = [
 ]
 
 
+from zoneinfo import ZoneInfo
+
+from otc_feed import (
+    OTCFeedError,
+    fetch_otc_candles,
+    fetch_otc_symbols,
+)
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
 # ============================================================
 # PAGE STYLE
 # ============================================================
@@ -56,6 +67,100 @@ st.markdown("""
 }
 </style>
 """, unsafe_allow_html=True)
+
+
+# ============================================================
+# AUTOMATIC FOREX SCHEDULER FEED
+# ============================================================
+
+FOREX_SIGNAL_URL = (
+    "https://raw.githubusercontent.com/ashok1986-k/marketpulse-ai/"
+    "main/latest-signal.json"
+)
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_scheduled_forex_signals():
+    response = requests.get(FOREX_SIGNAL_URL, timeout=10)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return response.json()
+
+st.divider()
+st.subheader("Automatic Forex Signals")
+st.caption(
+    "Scheduled 10-minute signal feed | 5-minute candles | "
+    "Planned entry +1 minute | 5-minute paper expiry | Asia/Kolkata (IST)"
+)
+
+refresh_col, status_col = st.columns([1, 3])
+with refresh_col:
+    if st.button("Refresh scheduled signals", key="refresh_auto_forex"):
+        load_scheduled_forex_signals.clear()
+        st.rerun()
+
+try:
+    scheduled_payload = load_scheduled_forex_signals()
+    if not scheduled_payload:
+        st.info(
+            "No scheduled signal has been published yet. "
+            "The scheduler must run on the main branch after the PR is merged."
+        )
+    else:
+        generated_raw = scheduled_payload.get("generated_at_ist")
+        generated_dt = pd.to_datetime(generated_raw, utc=True, errors="coerce")
+        now_utc = pd.Timestamp.now(tz="UTC")
+        age_minutes = (
+            (now_utc - generated_dt).total_seconds() / 60
+            if not pd.isna(generated_dt) else None
+        )
+        with status_col:
+            if age_minutes is not None and age_minutes <= 20:
+                st.success(
+                    f"Latest scheduler update: "
+                    f"{generated_dt.tz_convert('Asia/Kolkata').strftime('%d-%m-%Y %I:%M:%S %p IST')}"
+                )
+            else:
+                st.warning(
+                    "The last scheduler update is old or its timestamp is unavailable. "
+                    "Treat these signals as stale; wait for a fresh run."
+                )
+
+        scheduled_signals = scheduled_payload.get("signals", [])
+        if scheduled_signals:
+            for signal_item in scheduled_signals:
+                direction = signal_item.get("signal", "WAIT")
+                st.markdown(f"#### {signal_item.get('symbol', 'Forex pair')} — {direction}")
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Signal", direction)
+                c2.metric("Score", f"{signal_item.get('score', 0)}/75")
+                c3.metric("Reference price", str(signal_item.get("reference_price", "—")))
+                c4.metric("Expiry", "5 minutes")
+                d1, d2 = st.columns(2)
+                d1.write(f"**Entry time (IST):** {signal_item.get('planned_entry_at_ist', '—')}")
+                d2.write(f"**Expiry time (IST):** {signal_item.get('planned_expiry_at_ist', '—')}")
+                st.caption(
+                    f"Completed candle: {signal_item.get('completed_candle_time_ist', '—')} | "
+                    f"Generated: {signal_item.get('signal_generated_at_ist', '—')}"
+                )
+                st.divider()
+        else:
+            st.info("No valid Forex signal data was returned in the latest scheduler run.")
+
+        for feed_error in scheduled_payload.get("errors", []):
+            st.warning(
+                f"Data error for {feed_error.get('symbol', 'pair')}: "
+                f"{feed_error.get('error', 'Unknown error')}"
+            )
+
+        st.caption(
+            "Paper signals only. Entry time is planned, not a guaranteed executable quote. "
+            "GitHub scheduled runs can be delayed; skip stale signals. No broker order is placed."
+        )
+except requests.RequestException as exc:
+    st.warning(f"Could not load the automatic Forex feed: {exc}")
+except (ValueError, TypeError) as exc:
+    st.warning(f"The latest Forex signal file could not be read: {exc}")
 
 
 # ============================================================
@@ -676,7 +781,7 @@ if st.button(
         st.session_state.scan_errors = errors
 
         st.session_state.last_scan_time = (
-            datetime.now().strftime("%d-%m-%Y %H:%M:%S")
+            datetime.now(IST).strftime("%d-%m-%Y %H:%M:%S IST")
         )
 
 
@@ -742,6 +847,165 @@ else:
     st.info(
         "No scan results available. Click SCAN MARKETS to begin."
     )
+
+
+# ============================================================
+# QUOTEX OTC SCANNER (READ-ONLY DATA, PAPER MODE)
+# ============================================================
+
+st.divider()
+st.subheader("Quotex OTC Scanner")
+st.caption(
+    "Independent Quotex-specific OTC data | 5-minute candles | "
+    "5-minute paper expiry | All displayed times in IST"
+)
+st.warning(
+    "OTC prices are platform-specific. This section reads market data only; "
+    "it does not log in to Quotex or place orders."
+)
+
+def get_otc_key():
+    try:
+        value = st.secrets.get("OTCFEED_API_KEY", "")
+        if value:
+            return str(value).strip()
+    except Exception:
+        pass
+    return os.getenv("OTCFEED_API_KEY", "").strip()
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def cached_quotex_symbols(api_key):
+    return fetch_otc_symbols(api_key=api_key)
+
+@st.cache_data(ttl=300, show_spinner=False)
+def cached_quotex_candles(symbol, api_key):
+    return fetch_otc_candles(symbol=symbol, api_key=api_key, limit=200)
+
+otc_key = get_otc_key()
+
+if not otc_key:
+    st.info(
+        "OTC scanner is awaiting your free OTCFeed API key. Add "
+        "OTCFEED_API_KEY to Streamlit Secrets or your backend environment. "
+        "Do not put the key in GitHub source code."
+    )
+else:
+    try:
+        otc_symbols = cached_quotex_symbols(otc_key)
+        live_otc_symbols = [
+            item for item in otc_symbols
+            if str(item.get("symbol", "")).endswith("_otc")
+            and item.get("broker") in (None, "quotex")
+            and item.get("status") not in ("CLOSED", "STALE", "UNAVAILABLE")
+        ]
+
+        if not live_otc_symbols:
+            st.warning(
+                "No currently live Quotex OTC symbols were returned by the provider."
+            )
+        else:
+            labels = {
+                item["symbol"]: (
+                    f"{item.get('name', item['symbol'])} "
+                    f"({item.get('status', 'UNKNOWN')})"
+                )
+                for item in live_otc_symbols
+            }
+            otc_symbol = st.selectbox(
+                "Select one OTC pair (free plan: maximum five different symbols per day)",
+                list(labels.keys()),
+                format_func=lambda value: labels[value],
+                key="quotex_otc_symbol",
+            )
+
+            if st.button("SCAN SELECTED OTC PAIR", type="primary"):
+                try:
+                    otc_df, otc_quota = cached_quotex_candles(otc_symbol, otc_key)
+                    otc_ind = calculate_indicators(otc_df.rename(
+                        columns={"datetime_ist": "datetime"}
+                    ))
+                    # The feed has already filtered out incomplete 5-minute candles.
+                    candle = otc_ind.iloc[-1]
+                    needed = [
+                        "EMA9", "EMA20", "EMA50", "RSI",
+                        "MACD", "MACD_SIGNAL", "ATR", "ADX"
+                    ]
+                    if candle[needed].isna().any():
+                        raise OTCFeedError("Not enough completed candles for indicators.")
+
+                    up = 0
+                    down = 0
+                    if candle["EMA9"] > candle["EMA20"] > candle["EMA50"]:
+                        up += 25
+                    if candle["EMA9"] < candle["EMA20"] < candle["EMA50"]:
+                        down += 25
+                    if candle["RSI"] > 55:
+                        up += 20
+                    if candle["RSI"] < 45:
+                        down += 20
+                    if candle["MACD"] > candle["MACD_SIGNAL"]:
+                        up += 15
+                    if candle["MACD"] < candle["MACD_SIGNAL"]:
+                        down += 15
+                    if candle["ADX"] > 20:
+                        if up > down:
+                            up += 15
+                        elif down > up:
+                            down += 15
+
+                    direction = "WAIT"
+                    score = max(up, down)
+                    if up >= 65 and up > down:
+                        direction = "BUY"
+                    elif down >= 65 and down > up:
+                        direction = "SELL"
+
+                    signal_time = candle["datetime_ist"].strftime(
+                        "%d-%m-%Y %I:%M:%S %p IST"
+                    )
+                    st.session_state["otc_last_scan"] = {
+                        "symbol": otc_symbol,
+                        "signal": direction,
+                        "score": int(score),
+                        "price": float(candle["close"]),
+                        "rsi": float(candle["RSI"]),
+                        "adx": float(candle["ADX"]),
+                        "time": signal_time,
+                        "quota": otc_quota,
+                    }
+                except OTCFeedError as exc:
+                    st.error(str(exc))
+
+            otc_result = st.session_state.get("otc_last_scan")
+            if otc_result and otc_result["symbol"] == otc_symbol:
+                st.markdown("### Latest completed-candle signal")
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Signal", otc_result["signal"])
+                m2.metric("Signal score", f"{otc_result['score']}/75")
+                m3.metric("Reference price", f"{otc_result['price']:.5f}")
+                st.write(
+                    f"**Candle time:** {otc_result['time']}  |  "
+                    f"**Preferred paper expiry:** 5 minutes"
+                )
+                st.write(
+                    f"**RSI:** {otc_result['rsi']:.2f}  |  "
+                    f"**ADX:** {otc_result['adx']:.2f}"
+                )
+                remaining = otc_result["quota"].get(
+                    "X-RateLimit-Remaining-Day", ""
+                )
+                if remaining:
+                    st.caption(
+                        f"OTCFeed daily requests remaining (provider header): {remaining}"
+                    )
+                st.caption(
+                    "This is a rule-based signal, not a verified probability or "
+                    "guaranteed win rate. Confirm the same symbol and quote on Quotex."
+                )
+    except OTCFeedError as exc:
+        st.error(f"OTCFeed: {exc}")
+    except Exception as exc:
+        st.error(f"Could not load Quotex OTC symbols: {exc}")
 
 
 # ============================================================
@@ -870,22 +1134,16 @@ if not trades.empty:
 
     if not open_trades.empty:
 
-        st.dataframe(
-            open_trades[
-                [
-                    "id",
-                    "symbol",
-                    "direction",
-                    "entry",
-                    "stop_loss",
-                    "take_profit",
-                    "quantity",
-                    "created_at"
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True
-        )
+        open_display = open_trades[
+            [
+                "id", "symbol", "direction", "entry", "stop_loss",
+                "take_profit", "quantity", "created_at"
+            ]
+        ].copy()
+        open_display["created_at"] = pd.to_datetime(
+            open_display["created_at"], utc=True, errors="coerce"
+        ).dt.tz_convert("Asia/Kolkata").dt.strftime("%d-%m-%Y %I:%M:%S %p IST")
+        st.dataframe(open_display, use_container_width=True, hide_index=True)
 
         selected_trade_id = st.selectbox(
             "Select trade ID to close",
@@ -939,22 +1197,16 @@ if not trades.empty:
 
     if not closed.empty:
 
-        st.dataframe(
-            closed[
-                [
-                    "id",
-                    "symbol",
-                    "direction",
-                    "entry",
-                    "exit_price",
-                    "quantity",
-                    "pnl",
-                    "closed_at"
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True
-        )
+        closed_display = closed[
+            [
+                "id", "symbol", "direction", "entry", "exit_price",
+                "quantity", "pnl", "closed_at"
+            ]
+        ].copy()
+        closed_display["closed_at"] = pd.to_datetime(
+            closed_display["closed_at"], utc=True, errors="coerce"
+        ).dt.tz_convert("Asia/Kolkata").dt.strftime("%d-%m-%Y %I:%M:%S %p IST")
+        st.dataframe(closed_display, use_container_width=True, hide_index=True)
 
     else:
 

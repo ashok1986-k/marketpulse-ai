@@ -1,0 +1,23 @@
+name: Validate MarketPulse AI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/quotex-otc-paper-mode
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  python-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Compile Python modules
+        run: python -m py_compile app.py otc_feed.py scheduled_forex.py
