@@ -40,7 +40,7 @@ streamlit run app.py
 - Workflow: `.github/workflows/forex-scheduler.yml`
 - Generator: `scheduled_forex.py`
 - GitHub Actions secret required: `TWELVE_DATA_API_KEY`.
-- Default scheduled pair: GBP/USD. Optional `FOREX_SYMBOLS` repository variable can contain comma-separated Forex pairs.
+- Default scheduled pairs: GBP/USD, EUR/USD, USD/JPY, AUD/USD, USD/CAD, GBP/JPY and EUR/JPY. Optional `FOREX_SYMBOLS` repository variable can override this comma-separated list.
 - Scheduled runs are best-effort and may be delayed.
 - The reference price is the last completed candle close, not a guaranteed executable entry quote.
 - The scheduler creates signal records only; it does not capture actual entry/expiry quotes or automatically calculate binary-option results.
