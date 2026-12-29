@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 5
     env:
       TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
-      FOREX_SYMBOLS: ${{ vars.FOREX_SYMBOLS || 'GBP/USD' }}
+      FOREX_SYMBOLS: ${{ vars.FOREX_SYMBOLS || 'GBP/USD,EUR/USD,USD/JPY,AUD/USD,USD/CAD,GBP/JPY,EUR/JPY' }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:

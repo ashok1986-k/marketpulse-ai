@@ -20,7 +20,7 @@ UTC = timezone.utc
 API_URL = "https://api.twelvedata.com/time_series"
 INTERVAL = "5min"
 OUTPUT_SIZE = 150
-DEFAULT_SYMBOLS = ["GBP/USD"]
+DEFAULT_SYMBOLS = ["GBP/USD", "EUR/USD", "USD/JPY", "AUD/USD", "USD/CAD", "GBP/JPY", "EUR/JPY"]
 
 
 def configured_symbols() -> list[str]:
@@ -115,28 +115,28 @@ def build_signal(symbol: str, df: pd.DataFrame, signal_at: datetime) -> dict:
     buy = 0
     sell = 0
     if row["ema9"] > row["ema20"] > row["ema50"]:
-        buy += 25
-    if row["ema9"] < row["ema20"] < row["ema50"]:
-        sell += 25
-    if row["rsi"] > 55:
         buy += 20
-    if row["rsi"] < 45:
+    if row["ema9"] < row["ema20"] < row["ema50"]:
         sell += 20
+    if row["rsi"] > 55:
+        buy += 15
+    if row["rsi"] < 45:
+        sell += 15
     if row["macd"] > row["macd_signal"]:
         buy += 15
     if row["macd"] < row["macd_signal"]:
         sell += 15
+    # Match Windows marketpulse_core.py: ADX strength adds 15 to both scores.
     if row["adx"] > 20:
-        if buy > sell:
-            buy += 15
-        elif sell > buy:
-            sell += 15
+        buy += 15
+        sell += 15
 
     direction = "WAIT"
     score = max(buy, sell)
-    if buy >= 65 and buy > sell:
+    # Match Windows decision order and threshold exactly.
+    if buy >= 65:
         direction = "BUY"
-    elif sell >= 65 and sell > buy:
+    elif sell >= 65:
         direction = "SELL"
 
     entry_at = signal_at + timedelta(minutes=1)
@@ -219,7 +219,7 @@ def main() -> int:
     ]
     for item in results:
         lines.append(
-            f"{item['symbol']}: {item['signal']} ({item['score']}/75) | "
+            f"{item['symbol']}: {item['signal']} ({item['score']}/65) | "
             f"Reference {item['reference_price']} | Entry {item['planned_entry_at_ist']} | "
             f"Expiry {item['planned_expiry_at_ist']}"
         )

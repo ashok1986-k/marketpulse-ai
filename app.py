@@ -148,22 +148,21 @@ def analyse_pair(symbol, api_key):
     bullish = 0
     bearish = 0
     if candle["EMA9"] > candle["EMA20"] > candle["EMA50"]:
-        bullish += 25
-    if candle["EMA9"] < candle["EMA20"] < candle["EMA50"]:
-        bearish += 25
-    if candle["RSI"] > 55:
         bullish += 20
-    elif candle["RSI"] < 45:
+    if candle["EMA9"] < candle["EMA20"] < candle["EMA50"]:
         bearish += 20
+    if candle["RSI"] > 55:
+        bullish += 15
+    if candle["RSI"] < 45:
+        bearish += 15
     if candle["MACD"] > candle["MACD_SIGNAL"]:
         bullish += 15
-    elif candle["MACD"] < candle["MACD_SIGNAL"]:
+    if candle["MACD"] < candle["MACD_SIGNAL"]:
         bearish += 15
+    # Match Windows marketpulse_core.py: ADX strength adds 15 to both scores.
     if candle["ADX"] > 20:
-        if bullish > bearish:
-            bullish += 15
-        elif bearish > bullish:
-            bearish += 15
+        bullish += 15
+        bearish += 15
 
     signal = "WAIT"
     score = max(bullish, bearish)
@@ -171,11 +170,12 @@ def analyse_pair(symbol, api_key):
     atr = float(candle["ATR"])
     stop_loss = None
     take_profit = None
-    if bullish >= 65 and bullish > bearish:
+    # Match Windows decision order and threshold exactly.
+    if bullish >= 65:
         signal = "BUY"
         stop_loss = price - 1.5 * atr
         take_profit = price + 1.5 * atr
-    elif bearish >= 65 and bearish > bullish:
+    elif bearish >= 65:
         signal = "SELL"
         stop_loss = price + 1.5 * atr
         take_profit = price - 1.5 * atr
@@ -183,7 +183,7 @@ def analyse_pair(symbol, api_key):
     return {
         "Pair": symbol,
         "Signal": signal,
-        "Score": f"{score}/75",
+        "Score": f"{score}/65",
         "Reference price": price,
         "RSI": float(candle["RSI"]),
         "ADX": float(candle["ADX"]),
@@ -264,7 +264,7 @@ with st.sidebar:
     selected_pairs = st.multiselect(
         "Select Forex pairs",
         DEFAULT_PAIRS,
-        default=["GBP/USD", "EUR/USD", "USD/JPY"],
+        default=DEFAULT_PAIRS,
     )
     st.caption("Each selected pair uses one Twelve Data request per scan.")
 
@@ -331,7 +331,7 @@ try:
         for item in scheduled.get("signals", []):
             st.markdown(f"**{item.get('symbol', 'Forex pair')} — {item.get('signal', 'WAIT')}**")
             x1, x2, x3 = st.columns(3)
-            x1.metric("Score", f"{item.get('score', 0)}/75")
+            x1.metric("Score", f"{item.get('score', 0)}/65")
             x2.metric("Reference price", str(item.get("reference_price", "—")))
             x3.metric("Expiry", "5 minutes (planned)")
             st.caption(
