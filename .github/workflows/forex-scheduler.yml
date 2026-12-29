@@ -1,0 +1,67 @@
+name: MarketPulse AI - Automatic Forex Signals
+
+on:
+  schedule:
+    # GitHub cron is UTC. India is UTC+05:30; this minute set maps to
+    # IST :04, :14, :24, :34, :44, :54 (one minute before entry).
+    - cron: "4,14,24,34,44,54 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketpulse-forex-signal-scheduler
+  cancel-in-progress: false
+
+jobs:
+  generate-paper-signals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+      FOREX_SYMBOLS: ${{ vars.FOREX_SYMBOLS || 'GBP/USD' }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pandas requests
+
+      - name: Generate scheduled Forex signals
+        run: python scheduled_forex.py
+
+      - name: Publish signal summary
+        if: always()
+        run: |
+          if [ -f signal-output.json ]; then
+            echo '### MarketPulse AI — Forex paper signals' >> "$GITHUB_STEP_SUMMARY"
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          data=json.loads(Path("signal-output.json").read_text())
+          print(f"Generated: {data.get('generated_at_ist')}")
+          print("| Pair | Signal | Score | Reference | Planned entry (IST) | Expiry (IST) |")
+          print("|---|---:|---:|---:|---|---|")
+          for x in data.get("signals", []):
+              print(f"| {x['symbol']} | {x['signal']} | {x['score']}/75 | {x['reference_price']} | {x['planned_entry_at_ist']} | {x['planned_expiry_at_ist']} |")
+          for x in data.get("errors", []):
+              print(f"- DATA ERROR {x['symbol']}: {x['error']}")
+          print("\nPaper trading only. No broker orders are sent.")
+          PY
+          fi
+
+      - name: Upload signal record
+        if: always() && hashFiles('signal-output.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketpulse-forex-signals-${{ github.run_id }}
+          path: signal-output.json
+          retention-days: 14
