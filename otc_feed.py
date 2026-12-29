@@ -34,11 +34,12 @@ def get_otc_api_key() -> str:
     return os.getenv("OTCFEED_API_KEY", "").strip()
 
 
-def fetch_otc_symbols(timeout: int = 15) -> list[dict[str, Any]]:
+def fetch_otc_symbols(api_key: str | None = None, timeout: int = 15) -> list[dict[str, Any]]:
     """Return the provider's symbol catalogue (no key required by docs)."""
     try:
         response = requests.get(
-            f"{OTCFEED_BASE_URL}/v1/symbols",
+            f"{OTCFEED_BASE_URL}/v1/brokers/quotex/symbols",
+            headers={"Authorization": f"Bearer {(api_key or get_otc_api_key()).strip()}"},
             timeout=timeout,
         )
         if response.status_code == 429:
@@ -79,7 +80,7 @@ def fetch_otc_candles(
     try:
         response = requests.get(
             f"{OTCFEED_BASE_URL}/v1/candles",
-            params={"symbol": symbol, "tf": TIMEFRAME, "limit": int(limit)},
+            params={"symbol": symbol, "tf": TIMEFRAME, "limit": int(limit), "broker": "quotex"},
             headers={"Authorization": f"Bearer {key}"},
             timeout=timeout,
         )
