@@ -70,6 +70,100 @@ st.markdown("""
 
 
 # ============================================================
+# AUTOMATIC FOREX SCHEDULER FEED
+# ============================================================
+
+FOREX_SIGNAL_URL = (
+    "https://raw.githubusercontent.com/ashok1986-k/marketpulse-ai/"
+    "main/latest-signal.json"
+)
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_scheduled_forex_signals():
+    response = requests.get(FOREX_SIGNAL_URL, timeout=10)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return response.json()
+
+st.divider()
+st.subheader("Automatic Forex Signals")
+st.caption(
+    "Scheduled 10-minute signal feed | 5-minute candles | "
+    "Planned entry +1 minute | 5-minute paper expiry | Asia/Kolkata (IST)"
+)
+
+refresh_col, status_col = st.columns([1, 3])
+with refresh_col:
+    if st.button("Refresh scheduled signals", key="refresh_auto_forex"):
+        load_scheduled_forex_signals.clear()
+        st.rerun()
+
+try:
+    scheduled_payload = load_scheduled_forex_signals()
+    if not scheduled_payload:
+        st.info(
+            "No scheduled signal has been published yet. "
+            "The scheduler must run on the main branch after the PR is merged."
+        )
+    else:
+        generated_raw = scheduled_payload.get("generated_at_ist")
+        generated_dt = pd.to_datetime(generated_raw, utc=True, errors="coerce")
+        now_utc = pd.Timestamp.now(tz="UTC")
+        age_minutes = (
+            (now_utc - generated_dt).total_seconds() / 60
+            if not pd.isna(generated_dt) else None
+        )
+        with status_col:
+            if age_minutes is not None and age_minutes <= 20:
+                st.success(
+                    f"Latest scheduler update: "
+                    f"{generated_dt.tz_convert('Asia/Kolkata').strftime('%d-%m-%Y %I:%M:%S %p IST')}"
+                )
+            else:
+                st.warning(
+                    "The last scheduler update is old or its timestamp is unavailable. "
+                    "Treat these signals as stale; wait for a fresh run."
+                )
+
+        scheduled_signals = scheduled_payload.get("signals", [])
+        if scheduled_signals:
+            for signal_item in scheduled_signals:
+                direction = signal_item.get("signal", "WAIT")
+                st.markdown(f"#### {signal_item.get('symbol', 'Forex pair')} — {direction}")
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Signal", direction)
+                c2.metric("Score", f"{signal_item.get('score', 0)}/75")
+                c3.metric("Reference price", str(signal_item.get("reference_price", "—")))
+                c4.metric("Expiry", "5 minutes")
+                d1, d2 = st.columns(2)
+                d1.write(f"**Entry time (IST):** {signal_item.get('planned_entry_at_ist', '—')}")
+                d2.write(f"**Expiry time (IST):** {signal_item.get('planned_expiry_at_ist', '—')}")
+                st.caption(
+                    f"Completed candle: {signal_item.get('completed_candle_time_ist', '—')} | "
+                    f"Generated: {signal_item.get('signal_generated_at_ist', '—')}"
+                )
+                st.divider()
+        else:
+            st.info("No valid Forex signal data was returned in the latest scheduler run.")
+
+        for feed_error in scheduled_payload.get("errors", []):
+            st.warning(
+                f"Data error for {feed_error.get('symbol', 'pair')}: "
+                f"{feed_error.get('error', 'Unknown error')}"
+            )
+
+        st.caption(
+            "Paper signals only. Entry time is planned, not a guaranteed executable quote. "
+            "GitHub scheduled runs can be delayed; skip stale signals. No broker order is placed."
+        )
+except requests.RequestException as exc:
+    st.warning(f"Could not load the automatic Forex feed: {exc}")
+except (ValueError, TypeError) as exc:
+    st.warning(f"The latest Forex signal file could not be read: {exc}")
+
+
+# ============================================================
 # API KEY
 # ============================================================
 
