@@ -20,4 +20,4 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Compile Python modules
-        run: python -m py_compile app.py otc_feed.py
+        run: python -m py_compile app.py otc_feed.py scheduled_forex.py
